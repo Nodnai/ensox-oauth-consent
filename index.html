@@ -55,8 +55,8 @@
   </main>
 
   <script type="module">
-    // Use a current SDK build that includes auth.oauth.* (OAuth 2.1 server helpers).
-    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4'
+    // Current SDK includes auth.oauth.* (OAuth 2.1 server helpers).
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.112.3/+esm'
 
     const SUPABASE_URL = 'https://azqdgbyhkminldmtvvxb.supabase.co'
     // Prefer legacy anon JWT for broad Auth compatibility in the browser.
