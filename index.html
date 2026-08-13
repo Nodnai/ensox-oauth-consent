@@ -16,7 +16,7 @@
     button { flex: 1; padding: 0.65rem 0.75rem; border: 1px solid #222; background: #222; color: #fff; font: inherit; cursor: pointer; }
     button.secondary { background: #fff; color: #222; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
-    .err { color: #a11; margin-top: 0.75rem; font-size: 0.9rem; }
+    .err { color: #a11; margin-top: 0.75rem; font-size: 0.9rem; white-space: pre-wrap; }
     .muted { color: #777; font-size: 0.85rem; }
     ul { padding-left: 1.1rem; margin: 0.5rem 0 0; }
     .hidden { display: none; }
@@ -35,7 +35,7 @@
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required />
       <div class="row">
-        <button type="submit">Sign in</button>
+        <button type="submit" id="signin-btn">Sign in</button>
       </div>
       <p class="muted">Use an Auth user on this Supabase project. Sign-up is disabled on this page.</p>
     </form>
@@ -55,11 +55,13 @@
   </main>
 
   <script type="module">
-    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+    // Use a current SDK build that includes auth.oauth.* (OAuth 2.1 server helpers).
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.57.4'
 
-    // Public project URL + publishable key (safe to embed in a browser app).
     const SUPABASE_URL = 'https://azqdgbyhkminldmtvvxb.supabase.co'
-    const SUPABASE_ANON_KEY = 'sb_publishable_d_2ZXwHWKLn1O6Jk6jLVFw_KhM7RWNL'
+    // Prefer legacy anon JWT for broad Auth compatibility in the browser.
+    // Publishable keys also work with recent SDKs; anon JWT is the safest default here.
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF6cWRnYnloa21pbmxkbXR2dnhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY1MzUwMTYsImV4cCI6MjEwMjExMTAxNn0.FK59QO_N3Zxpz1NlSDclVYTjd6X1aEepPZRuLWF2HMw'
 
     const params = new URLSearchParams(location.search)
     const authorizationId = params.get('authorization_id')
@@ -68,10 +70,16 @@
     const errorEl = document.getElementById('error')
     const loginEl = document.getElementById('login')
     const consentEl = document.getElementById('consent')
+    const signinBtn = document.getElementById('signin-btn')
 
     function showError(msg) {
       errorEl.textContent = msg
       errorEl.classList.remove('hidden')
+    }
+
+    function clearError() {
+      errorEl.textContent = ''
+      errorEl.classList.add('hidden')
     }
 
     if (!authorizationId) {
@@ -80,11 +88,24 @@
       throw new Error('missing authorization_id')
     }
 
+    if (SUPABASE_ANON_KEY === 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF6cWRnYnloa21pbmxkbXR2dnhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY1MzUwMTYsImV4cCI6MjEwMjExMTAxNn0.FK59QO_N3Zxpz1NlSDclVYTjd6X1aEepPZRuLWF2HMw') {
+      statusEl.textContent = ''
+      showError('Consent page is misconfigured: missing anon key.')
+      throw new Error('missing anon key')
+    }
+
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     })
 
+    if (!supabase.auth.oauth || typeof supabase.auth.oauth.getAuthorizationDetails !== 'function') {
+      statusEl.textContent = ''
+      showError('This Supabase JS build has no auth.oauth helpers. Update the SDK import.')
+      throw new Error('auth.oauth unavailable')
+    }
+
     async function loadConsent() {
+      statusEl.textContent = 'Loading authorization details...'
       const { data: authDetails, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId)
       if (error) throw error
       if (!authDetails) throw new Error('Invalid authorization request')
@@ -113,59 +134,68 @@
     }
 
     async function boot() {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session) {
+      try {
+        const { data: { session } } = await supabase.auth.getSession()
+        if (!session) {
+          statusEl.textContent = 'Sign in to continue.'
+          loginEl.classList.remove('hidden')
+          return
+        }
+        await loadConsent()
+      } catch (err) {
         statusEl.textContent = 'Sign in to continue.'
         loginEl.classList.remove('hidden')
-        return
+        showError(err?.message || String(err))
       }
-      statusEl.textContent = 'Loading authorization details...'
-      await loadConsent()
     }
 
     loginEl.addEventListener('submit', async (e) => {
       e.preventDefault()
-      errorEl.classList.add('hidden')
-      const email = document.getElementById('email').value.trim()
-      const password = document.getElementById('password').value
+      clearError()
+      signinBtn.disabled = true
       statusEl.textContent = 'Signing in...'
-      const { error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) {
+      try {
+        const email = document.getElementById('email').value.trim()
+        const password = document.getElementById('password').value
+        const { error } = await supabase.auth.signInWithPassword({ email, password })
+        if (error) throw error
+        await loadConsent()
+      } catch (err) {
         statusEl.textContent = 'Sign in to continue.'
-        showError(error.message)
-        return
+        loginEl.classList.remove('hidden')
+        showError(err?.message || String(err))
+      } finally {
+        signinBtn.disabled = false
       }
-      await loadConsent()
     })
 
     document.getElementById('approve').addEventListener('click', async () => {
-      errorEl.classList.add('hidden')
+      clearError()
       statusEl.textContent = 'Approving...'
-      const { data, error } = await supabase.auth.oauth.approveAuthorization(authorizationId)
-      if (error) {
-        showError(error.message)
+      try {
+        const { data, error } = await supabase.auth.oauth.approveAuthorization(authorizationId)
+        if (error) throw error
+        location.href = data.redirect_url
+      } catch (err) {
         statusEl.textContent = ''
-        return
+        showError(err?.message || String(err))
       }
-      location.href = data.redirect_url
     })
 
     document.getElementById('deny').addEventListener('click', async () => {
-      errorEl.classList.add('hidden')
+      clearError()
       statusEl.textContent = 'Denying...'
-      const { data, error } = await supabase.auth.oauth.denyAuthorization(authorizationId)
-      if (error) {
-        showError(error.message)
+      try {
+        const { data, error } = await supabase.auth.oauth.denyAuthorization(authorizationId)
+        if (error) throw error
+        location.href = data.redirect_url
+      } catch (err) {
         statusEl.textContent = ''
-        return
+        showError(err?.message || String(err))
       }
-      location.href = data.redirect_url
     })
 
-    boot().catch((err) => {
-      statusEl.textContent = ''
-      showError(err?.message || String(err))
-    })
+    boot()
   </script>
 </body>
 </html>
