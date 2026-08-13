@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EnsoX - Authorize</title>
+  <style>
+    :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f5f2; color: #1a1a1a; }
+    main { width: min(420px, calc(100vw - 2rem)); background: #fff; border: 1px solid #e5e2db; padding: 1.5rem; }
+    h1 { font-size: 1.25rem; margin: 0 0 0.5rem; }
+    p, li { font-size: 0.95rem; line-height: 1.45; color: #444; }
+    label { display: block; font-size: 0.85rem; margin: 0.75rem 0 0.25rem; }
+    input { width: 100%; box-sizing: border-box; padding: 0.55rem 0.65rem; border: 1px solid #ccc; font: inherit; }
+    .row { display: flex; gap: 0.5rem; margin-top: 1rem; }
+    button { flex: 1; padding: 0.65rem 0.75rem; border: 1px solid #222; background: #222; color: #fff; font: inherit; cursor: pointer; }
+    button.secondary { background: #fff; color: #222; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .err { color: #a11; margin-top: 0.75rem; font-size: 0.9rem; }
+    .muted { color: #777; font-size: 0.85rem; }
+    ul { padding-left: 1.1rem; margin: 0.5rem 0 0; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>EnsoX authorization</h1>
+    <p class="muted">Approve Claude (or another MCP client) to use the EnsoX register tools.</p>
+    <div id="status" class="muted">Loading...</div>
+    <div id="error" class="err hidden"></div>
+
+    <form id="login" class="hidden">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <div class="row">
+        <button type="submit">Sign in</button>
+      </div>
+      <p class="muted">Use an Auth user on this Supabase project. Sign-up is disabled on this page.</p>
+    </form>
+
+    <div id="consent" class="hidden">
+      <p id="client-line"></p>
+      <p id="redirect-line" class="muted"></p>
+      <div id="scopes-wrap" class="hidden">
+        <strong>Requested permissions</strong>
+        <ul id="scopes"></ul>
+      </div>
+      <div class="row">
+        <button type="button" id="approve">Approve</button>
+        <button type="button" id="deny" class="secondary">Deny</button>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1'
+
+    // Public project URL + publishable key (safe to embed in a browser app).
+    const SUPABASE_URL = 'https://azqdgbyhkminldmtvvxb.supabase.co'
+    const SUPABASE_ANON_KEY = 'sb_publishable_d_2ZXwHWKLn1O6Jk6jLVFw_KhM7RWNL'
+
+    const params = new URLSearchParams(location.search)
+    const authorizationId = params.get('authorization_id')
+
+    const statusEl = document.getElementById('status')
+    const errorEl = document.getElementById('error')
+    const loginEl = document.getElementById('login')
+    const consentEl = document.getElementById('consent')
+
+    function showError(msg) {
+      errorEl.textContent = msg
+      errorEl.classList.remove('hidden')
+    }
+
+    if (!authorizationId) {
+      statusEl.textContent = ''
+      showError('Missing authorization_id. Open this page from the OAuth authorize redirect.')
+      throw new Error('missing authorization_id')
+    }
+
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    })
+
+    async function loadConsent() {
+      const { data: authDetails, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId)
+      if (error) throw error
+      if (!authDetails) throw new Error('Invalid authorization request')
+
+      if (!('authorization_id' in authDetails) && authDetails.redirect_url) {
+        location.href = authDetails.redirect_url
+        return
+      }
+
+      document.getElementById('client-line').textContent =
+        (authDetails.client?.name || 'An application') + ' wants access to your EnsoX account.'
+      document.getElementById('redirect-line').textContent =
+        'Redirect URI: ' + (authDetails.redirect_uri || '(none)')
+
+      const scopes = (authDetails.scope || '').trim().split(/\s+/).filter(Boolean)
+      const wrap = document.getElementById('scopes-wrap')
+      const list = document.getElementById('scopes')
+      if (scopes.length) {
+        list.innerHTML = scopes.map((s) => '<li>' + s + '</li>').join('')
+        wrap.classList.remove('hidden')
+      }
+
+      statusEl.textContent = ''
+      loginEl.classList.add('hidden')
+      consentEl.classList.remove('hidden')
+    }
+
+    async function boot() {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) {
+        statusEl.textContent = 'Sign in to continue.'
+        loginEl.classList.remove('hidden')
+        return
+      }
+      statusEl.textContent = 'Loading authorization details...'
+      await loadConsent()
+    }
+
+    loginEl.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      errorEl.classList.add('hidden')
+      const email = document.getElementById('email').value.trim()
+      const password = document.getElementById('password').value
+      statusEl.textContent = 'Signing in...'
+      const { error } = await supabase.auth.signInWithPassword({ email, password })
+      if (error) {
+        statusEl.textContent = 'Sign in to continue.'
+        showError(error.message)
+        return
+      }
+      await loadConsent()
+    })
+
+    document.getElementById('approve').addEventListener('click', async () => {
+      errorEl.classList.add('hidden')
+      statusEl.textContent = 'Approving...'
+      const { data, error } = await supabase.auth.oauth.approveAuthorization(authorizationId)
+      if (error) {
+        showError(error.message)
+        statusEl.textContent = ''
+        return
+      }
+      location.href = data.redirect_url
+    })
+
+    document.getElementById('deny').addEventListener('click', async () => {
+      errorEl.classList.add('hidden')
+      statusEl.textContent = 'Denying...'
+      const { data, error } = await supabase.auth.oauth.denyAuthorization(authorizationId)
+      if (error) {
+        showError(error.message)
+        statusEl.textContent = ''
+        return
+      }
+      location.href = data.redirect_url
+    })
+
+    boot().catch((err) => {
+      statusEl.textContent = ''
+      showError(err?.message || String(err))
+    })
+  </script>
+</body>
+</html>
