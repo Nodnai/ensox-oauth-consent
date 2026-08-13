@@ -88,12 +88,6 @@
       throw new Error('missing authorization_id')
     }
 
-    if (SUPABASE_ANON_KEY === 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImF6cWRnYnloa21pbmxkbXR2dnhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODY1MzUwMTYsImV4cCI6MjEwMjExMTAxNn0.FK59QO_N3Zxpz1NlSDclVYTjd6X1aEepPZRuLWF2HMw') {
-      statusEl.textContent = ''
-      showError('Consent page is misconfigured: missing anon key.')
-      throw new Error('missing anon key')
-    }
-
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
     })
